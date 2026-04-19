@@ -1,0 +1,253 @@
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+#wrap{width:100%;overflow-x:auto;padding:8px 0 12px}
+#canvas{position:relative}
+svg#lines{position:absolute;top:0;left:0;pointer-events:none;overflow:visible}
+.col-hdr{position:absolute;font-size:10px;color:var(--color-text-secondary);text-align:center;padding:3px 8px;background:var(--color-background-secondary);border-radius:4px;border:0.5px solid var(--color-border-tertiary);white-space:nowrap}
+.col-hdr b{display:block;font-size:12px;font-weight:500;color:var(--color-text-primary)}
+.node{position:absolute;cursor:pointer;border-radius:7px;border:1.5px solid;padding:0 7px;font-size:11px;font-weight:500;text-align:center;transition:transform .13s,opacity .13s;line-height:1.35;display:flex;align-items:center;justify-content:center;user-select:none}
+.node:hover{transform:scale(1.05);z-index:10}
+.node.sel{z-index:20;transform:scale(1.07)}
+.node.dim{opacity:0.15}
+.main-node{font-size:11.5px;border-width:2px;border-radius:9px}
+.n-db {background:#E6F1FB;border-color:#378ADD;color:#0C447C}
+.n-rdb{background:#E1F5EE;border-color:#1D9E75;color:#085041}
+.n-inv{background:#EEEDFE;border-color:#7F77DD;color:#3C3489}
+.n-eq {background:#FAEEDA;border-color:#BA7517;color:#633806}
+.n-st {background:#FAECE7;border-color:#D85A30;color:#4A1B0C}
+.n-lt {background:#FBEAF0;border-color:#D4537E;color:#72243E}
+.n-cr {background:#EAF3DE;border-color:#639922;color:#27500A}
+.n-dis{background:#FCEBEB;border-color:#E24B4A;color:#791F1F}
+.m-db {background:#0C447C;border-color:#85B7EB;color:#E6F1FB}
+.m-rdb{background:#085041;border-color:#5DCAA5;color:#E1F5EE}
+.m-inv{background:#3C3489;border-color:#AFA9EC;color:#EEEDFE}
+.m-eq {background:#633806;border-color:#EF9F27;color:#FAEEDA}
+.m-st {background:#4A1B0C;border-color:#F0997B;color:#FAECE7}
+.m-lt {background:#72243E;border-color:#ED93B1;color:#FBEAF0}
+.m-cr {background:#27500A;border-color:#97C459;color:#EAF3DE}
+.m-dis{background:#791F1F;border-color:#F09595;color:#FCEBEB}
+#legend{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 4px}
+.leg{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--color-text-secondary)}
+.leg-dot{width:12px;height:12px;border-radius:3px;border:1.5px solid;flex-shrink:0}
+#info{min-height:48px;padding:8px 12px;background:var(--color-background-secondary);border-radius:8px;border:0.5px solid var(--color-border-tertiary);font-size:12px;margin-top:8px;color:var(--color-text-secondary);line-height:1.6}
+#info b{color:var(--color-text-primary);font-weight:500}
+</style>
+<div id="wrap"><div id="canvas"><svg id="lines"></svg></div></div>
+<div id="legend"></div>
+<div id="info">노드를 클릭하면 선·후 종속 관계를 강조합니다.</div>
+<script>
+const CATS=[
+  {key:'inv',label:'인벤토리',nc:'n-inv',mc:'m-inv',stroke:'#7F77DD'},
+  {key:'eq', label:'장비',    nc:'n-eq', mc:'m-eq', stroke:'#BA7517'},
+  {key:'st', label:'창고',    nc:'n-st', mc:'m-st', stroke:'#D85A30'},
+  {key:'lt', label:'루팅',    nc:'n-lt', mc:'m-lt', stroke:'#D4537E'},
+  {key:'db', label:'아이템DB',nc:'n-db', mc:'m-db', stroke:'#378ADD'},
+  {key:'rdb',label:'레시피DB',nc:'n-rdb',mc:'m-rdb',stroke:'#1D9E75'},
+  {key:'cr', label:'제작',    nc:'n-cr', mc:'m-cr', stroke:'#639922'},
+  {key:'dis',label:'분해',    nc:'n-dis',mc:'m-dis',stroke:'#E24B4A'},
+];
+const catMap={};CATS.forEach(c=>catMap[c.key]=c);
+
+const NODES=[
+  // D0 (20일) — 하위작업
+  {id:'INVEN-1',  label:'상호작용\n규격',       cat:'inv',main:false},
+  {id:'INVEN-2',  label:'인벤 로직 &\n초과 처리',cat:'inv',main:false},
+  {id:'INVEN-3',  label:'인벤 UI',               cat:'inv',main:false},
+  {id:'EQUIP-1',  label:'착탈 로직 &\n능력치',   cat:'eq', main:false},
+  {id:'EQUIP-2',  label:'장비 슬롯\n화면',       cat:'eq', main:false},
+  {id:'STORAGE-1',label:'창고 로직 &\n소지품 수거',cat:'st',main:false},
+  {id:'STORAGE-2',label:'창고 화면',              cat:'st', main:false},
+  {id:'LOOT-1',   label:'클릭 루팅\n화면',       cat:'lt', main:false},
+  {id:'LOOT-2',   label:'자동 루팅',              cat:'lt', main:false},
+  // D1 (21일) — 대분류
+  {id:'INVEN',    label:'인벤토리\n시스템',      cat:'inv',main:true},
+  {id:'EQUIP',    label:'장비\n시스템',           cat:'eq', main:true},
+  {id:'STORAGE',  label:'창고\n시스템',           cat:'st', main:true},
+  {id:'LOOT',     label:'루팅\n시스템',           cat:'lt', main:true},
+  // D1 (21일) — 아이템/레시피 하위작업
+  {id:'ITEM-DB-1',label:'아이템 구조\n정의',     cat:'db', main:false},
+  {id:'ITEM-DB-2',label:'CSV 파싱 &\n에셋',      cat:'db', main:false},
+  {id:'ITEM-DB-3',label:'DB 통합\n관리',          cat:'db', main:false},
+  {id:'RECIPE-DB-1',label:'레시피 구조\n정의',   cat:'rdb',main:false},
+  {id:'RECIPE-DB-2',label:'CSV 파싱 &\n에셋',    cat:'rdb',main:false},
+  {id:'RECIPE-DB-3',label:'DB 관리 &\n시설 필터',cat:'rdb',main:false},
+  // D2 (22일) — 대분류
+  {id:'ITEM-DB',  label:'아이템\n데이터베이스',  cat:'db', main:true},
+  {id:'RECIPE-DB',label:'레시피\n데이터베이스',  cat:'rdb',main:true},
+  // D2 (22일) — 제작/분해 하위작업
+  {id:'CRAFT-1',  label:'제작 로직',              cat:'cr', main:false},
+  {id:'CRAFT-2',  label:'제작대 화면',             cat:'cr', main:false},
+  {id:'CRAFT-3',  label:'퀵크래프트\n화면',       cat:'cr', main:false},
+  {id:'DIS-1',    label:'분해 로직',              cat:'dis',main:false},
+  {id:'DIS-2',    label:'분해대 화면',             cat:'dis',main:false},
+  {id:'DIS-3',    label:'분해대\n업그레이드',     cat:'dis',main:false},
+  // D3 (23일) — 제작/분해 대분류
+  {id:'CRAFT',    label:'제작\n시스템',           cat:'cr', main:true},
+  {id:'DIS',      label:'분해\n시스템',           cat:'dis',main:true},
+];
+
+const EDGES=[
+  // 인벤 하위
+  ['INVEN-1','INVEN-2'],['INVEN-2','INVEN-3'],
+  ['INVEN-1','EQUIP-1'],['EQUIP-1','EQUIP-2'],['INVEN-1','EQUIP-2'],
+  ['INVEN-2','STORAGE-1'],['EQUIP-1','STORAGE-1'],['STORAGE-1','STORAGE-2'],['INVEN-1','STORAGE-2'],
+  ['INVEN-2','LOOT-1'],['LOOT-1','LOOT-2'],['INVEN-2','LOOT-2'],
+  // 대분류 완성 집계
+  ['INVEN-3','INVEN'],['INVEN-2','INVEN'],
+  ['EQUIP-2','EQUIP'],
+  ['STORAGE-2','STORAGE'],
+  ['LOOT-2','LOOT'],
+  // 아이템DB 하위
+  ['ITEM-DB-1','ITEM-DB-3'],['ITEM-DB-2','ITEM-DB-3'],
+  ['ITEM-DB-3','ITEM-DB'],
+  // 레시피DB 하위
+  ['ITEM-DB','RECIPE-DB-1'],['RECIPE-DB-1','RECIPE-DB-2'],['RECIPE-DB-2','RECIPE-DB-3'],
+  ['RECIPE-DB-3','RECIPE-DB'],
+  // 대분류 → 대분류
+  ['INVEN','EQUIP'],['INVEN','STORAGE'],['INVEN','LOOT'],['EQUIP','STORAGE'],
+  ['ITEM-DB','RECIPE-DB'],
+  // 제작 하위
+  ['RECIPE-DB-3','CRAFT-1'],['STORAGE-1','CRAFT-1'],
+  ['CRAFT-1','CRAFT-2'],['CRAFT-1','CRAFT-3'],['INVEN-2','CRAFT-3'],
+  // 분해 하위
+  ['RECIPE-DB-3','DIS-1'],['STORAGE-1','DIS-1'],
+  ['DIS-1','DIS-2'],['DIS-2','DIS-3'],['RECIPE-DB-3','DIS-3'],
+  // 대분류 → 제작/분해
+  ['ITEM-DB','CRAFT'],['RECIPE-DB','CRAFT'],['STORAGE','CRAFT'],['INVEN','CRAFT'],
+  ['ITEM-DB','DIS'],['RECIPE-DB','DIS'],['STORAGE','DIS'],['INVEN','DIS'],
+  ['CRAFT-2','CRAFT'],['CRAFT-3','CRAFT'],
+  ['DIS-2','DIS'],['DIS-3','DIS'],
+];
+
+const nodeMap={};NODES.forEach(n=>nodeMap[n.id]=n);
+const mainIds=new Set(NODES.filter(n=>n.main).map(n=>n.id));
+
+const NW=118,HGAP=14,VGAP=7,MARGIN=14,HDRH=44;
+function nh(n){return n.main?50:(n.label.includes('\n')?52:44);}
+
+const COLS=[
+  {label:'D0 · 20/04',sub:'하위작업 착수',
+   nodes:['INVEN-1','INVEN-2','INVEN-3','EQUIP-1','EQUIP-2','STORAGE-1','STORAGE-2','LOOT-1','LOOT-2']},
+  {label:'D1 · 21/04',sub:'기존 시스템 완성 + DB 착수',
+   nodes:['INVEN','EQUIP','STORAGE','LOOT','ITEM-DB-1','ITEM-DB-2','ITEM-DB-3','RECIPE-DB-1','RECIPE-DB-2','RECIPE-DB-3']},
+  {label:'D2 · 22/04',sub:'DB 완성 + 제작/분해 착수',
+   nodes:['ITEM-DB','RECIPE-DB','CRAFT-1','CRAFT-2','CRAFT-3','DIS-1','DIS-2','DIS-3']},
+  {label:'D3 · 23/04',sub:'제작/분해 완성',
+   nodes:['CRAFT','DIS']},
+  {label:'D4 · 24/04',sub:'통합 마감',
+   nodes:[]},
+];
+
+const colH=COLS.map(col=>{
+  let h=0;col.nodes.forEach(id=>{h+=nh(nodeMap[id])+VGAP;});return Math.max(h-VGAP,0);
+});
+const maxH=Math.max(...colH,160);
+const canvasW=COLS.length*(NW+HGAP)-HGAP+MARGIN*2;
+const canvasH=HDRH+maxH+MARGIN*2+20;
+
+const canvas=document.getElementById('canvas');
+canvas.style.width=canvasW+'px';canvas.style.height=canvasH+'px';
+const posMap={};
+
+COLS.forEach((col,ci)=>{
+  const x=MARGIN+ci*(NW+HGAP);
+  const hdr=document.createElement('div');
+  hdr.className='col-hdr';
+  hdr.style.cssText=`left:${x}px;top:${MARGIN/2}px;width:${NW}px`;
+  hdr.innerHTML=`<b>${col.label}</b>${col.sub}`;
+  canvas.appendChild(hdr);
+
+  if(!col.nodes.length){
+    const lbl=document.createElement('div');
+    lbl.style.cssText=`position:absolute;left:${x}px;top:${HDRH+MARGIN+maxH/2-14}px;width:${NW}px;text-align:center;font-size:13px;font-weight:500;color:var(--color-text-tertiary)`;
+    lbl.textContent='✓ 완성';
+    canvas.appendChild(lbl);
+    posMap['__d4__']={x:x+NW/2,y:HDRH+MARGIN+maxH/2};
+    return;
+  }
+
+  const totalH=colH[ci];
+  let cy=HDRH+MARGIN+(maxH-totalH)/2;
+  col.nodes.forEach(id=>{
+    const n=nodeMap[id];const h=nh(n);
+    posMap[id]={x:x+NW/2,y:cy+h/2};
+    const el=document.createElement('div');
+    el.className=`node ${n.main?'main-node':''} ${n.main?catMap[n.cat].mc:catMap[n.cat].nc}`;
+    el.id='nd-'+id;
+    el.style.cssText=`left:${x}px;top:${cy}px;width:${NW}px;height:${h}px`;
+    el.innerHTML=n.label.replace('\n','<br>');
+    el.onclick=()=>highlight(id);
+    canvas.appendChild(el);
+    cy+=h+VGAP;
+  });
+});
+
+const svg=document.getElementById('lines');
+svg.style.width=canvasW+'px';svg.style.height=canvasH+'px';
+svg.setAttribute('viewBox',`0 0 ${canvasW} ${canvasH}`);
+
+// CRAFT, DIS → D4 완성 표시 엣지
+const finalEdges=[['CRAFT','__d4__'],['DIS','__d4__']];
+[...EDGES,...finalEdges].forEach(([src,dst],i)=>{
+  const s=posMap[src],d=posMap[dst];if(!s||!d)return;
+  const isMain=mainIds.has(src)&&(mainIds.has(dst)||dst==='__d4__');
+  const srcCat=nodeMap[src]?.cat;
+  const color=srcCat?catMap[srcCat].stroke:'#888';
+  const mx=(s.x+d.x)/2;
+  const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+  p.setAttribute('fill','none');p.setAttribute('stroke',color);
+  p.setAttribute('stroke-width',isMain?'2':'1');
+  p.setAttribute('opacity',isMain?'0.4':'0.2');
+  if(isMain)p.setAttribute('stroke-dasharray','5 3');
+  p.setAttribute('d',`M${s.x},${s.y} C${mx},${s.y} ${mx},${d.y} ${d.x},${d.y}`);
+  p.id='e-'+i;p.dataset.src=src;p.dataset.dst=dst;p.dataset.main=isMain?'1':'0';
+  svg.appendChild(p);
+});
+
+function highlight(id){
+  const anc=new Set(),des=new Set();
+  function up(nid){EDGES.forEach(([s,d])=>{if(d===nid&&!anc.has(s)){anc.add(s);up(s);}});}
+  function dn(nid){EDGES.forEach(([s,d])=>{if(s===nid&&!des.has(d)){des.add(d);dn(d);}});}
+  up(id);dn(id);
+  const rel=new Set([id,...anc,...des]);
+  document.querySelectorAll('.node').forEach(el=>{
+    const nid=el.id.replace('nd-','');
+    el.classList.toggle('sel',nid===id);el.classList.toggle('dim',!rel.has(nid));
+  });
+  svg.querySelectorAll('path').forEach(p=>{
+    const s=p.dataset.src,d=p.dataset.dst;
+    if(rel.has(s)&&(rel.has(d)||d==='__d4__')){
+      p.setAttribute('opacity','0.9');p.setAttribute('stroke-width','2');p.removeAttribute('stroke-dasharray');
+      p.setAttribute('stroke',anc.has(s)&&(d===id||anc.has(d))?'#378ADD':'#E24B4A');
+    } else {p.setAttribute('opacity','0.05');p.setAttribute('stroke-width','1');}
+  });
+  const n=nodeMap[id];
+  const ancNames=[...anc].map(a=>nodeMap[a]?.label.replace('\n',' ')).join(' · ')||'없음';
+  document.getElementById('info').innerHTML=
+    `<b>${n.label.replace('\n',' ')}</b> (${id})<br>`+
+    `선행 종속: <span style="color:var(--color-text-info)">${ancNames}</span>`+
+    ` &nbsp;|&nbsp; 파생 노드: <b>${des.size}개</b>`;
+}
+
+document.getElementById('wrap').addEventListener('click',e=>{
+  if(e.target===e.currentTarget||e.target.id==='canvas'){
+    document.querySelectorAll('.node').forEach(el=>el.classList.remove('sel','dim'));
+    svg.querySelectorAll('path').forEach(p=>{
+      const isMain=p.dataset.main==='1';
+      p.setAttribute('opacity',isMain?'0.4':'0.2');p.setAttribute('stroke-width',isMain?'2':'1');
+      if(isMain)p.setAttribute('stroke-dasharray','5 3');else p.removeAttribute('stroke-dasharray');
+      p.setAttribute('stroke',catMap[nodeMap[p.dataset.src]?.cat]?.stroke||'#888');
+    });
+    document.getElementById('info').textContent='노드를 클릭하면 선·후 종속 관계를 강조합니다.';
+  }
+});
+
+const leg=document.getElementById('legend');
+CATS.forEach(c=>{
+  const d=document.createElement('div');d.className='leg';
+  const dot=document.createElement('div');dot.className='leg-dot '+c.nc;
+  const sp=document.createElement('span');sp.textContent=c.label;
+  d.appendChild(dot);d.appendChild(sp);leg.appendChild(d);
+});
+</script>
